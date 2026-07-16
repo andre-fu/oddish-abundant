@@ -268,10 +268,9 @@ async def generate(trajectory: dict, task_context: "TaskContext") -> dict:
 
     prompt = _render_prompt(trajectory, task_context)
 
-    # The summary runs on the shared analysis model (the same
-    # ODDISH_ANALYSIS_MODEL knob as the trajectory graph). Normalize Bedrock
-    # inference-profile ids back to the plain API id the direct Anthropic API
-    # accepts; plain ids pass through unchanged.
+    # The summary runs on the shared analysis model (the ODDISH_ANALYSIS_MODEL
+    # knob). Normalize Bedrock inference-profile ids back to the plain API id
+    # the direct Anthropic API accepts; plain ids pass through unchanged.
     model = (
         to_anthropic_api_model_id(settings.analysis_model)
         or settings.analysis_model
@@ -415,11 +414,10 @@ async def get_or_generate_summary(
     if _is_fresh(trial.trajectory_summary):
         return trial.trajectory_summary
 
-    # Use the same "has a trajectory" notion as the trajectory endpoint /
-    # trajectory-graph gate (true for finished Grok Build runs whose
-    # grok-build.json synthesizes to ATIF), not just the raw has_trajectory
-    # column — otherwise those trials get an Agent Graph but no summary, and the
-    # graph would segment via its own path instead of the shared phases.
+    # Use the same "has a trajectory" notion as the trajectory endpoint (true
+    # for finished Grok Build runs whose grok-build.json synthesizes to ATIF),
+    # not just the raw has_trajectory column — otherwise those trials would
+    # render a trajectory but never get a summary.
     from oddish.core.helpers import _has_fetchable_trajectory
 
     if not _has_fetchable_trajectory(trial):
