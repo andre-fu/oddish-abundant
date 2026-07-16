@@ -1,0 +1,39 @@
+schema_version = "1.3"
+source = "Daytona runtime compatibility check"
+
+[task]
+name = "oddish/daytona-network-policy-smoke"
+description = "A small task that checks agent setup and a Daytona network-policy phase change."
+authors = []
+keywords = ["daytona", "network-policy", "oddish"]
+
+[metadata]
+difficulty = "easy"
+difficulty_explanation = "The task only asks the agent to write one known value so runtime behavior is isolated from task-solving difficulty."
+category = "infrastructure-validation"
+solution_explanation = "The reference solution writes the requested line to the requested path."
+verification_explanation = "The verifier checks the file contents after Harbor switches the shared environment into its verifier network phase."
+tags = ["daytona", "network-policy", "harbor", "oddish"]
+expert_time_estimate_hours = 0.05
+relevant_experience = "Basic shell file operations"
+custom_docker_compose = false
+
+[agent]
+timeout_sec = 600
+user = "root"
+network_mode = "public"
+
+[verifier]
+type = "shell"
+timeout_sec = 60
+user = "root"
+network_mode = "no-network"
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 300
+cpus = 1
+memory_mb = 2048
+storage_mb = 4096
+gpus = 0
+workdir = "/app"

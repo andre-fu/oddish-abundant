@@ -1,0 +1,19 @@
+agents:
+  - name: nop
+    n_trials: 1
+  - name: oracle
+    n_trials: 1
+  - name: codex
+    model_name: openai/gpt-5.5
+    n_trials: 1
+  - name: claude-code
+    model_name: global.anthropic.claude-opus-4-8
+    n_trials: 1
+  - name: grok-build
+    model_name: xai/v9m-rl-learnability-tp8
+    n_trials: 1
+
+environment: daytona
+max_trial_attempts: 1
+run_analysis: false
+gate_baselines: true

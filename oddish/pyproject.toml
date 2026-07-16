@@ -111,10 +111,12 @@ oddish = "oddish.cli:app"
 oddish-docstore-mcp = "oddish.mcp.docstore_server:main"
 
 [tool.uv.sources]
-harbor = { git = "https://github.com/rishidesai/harbor", branch = "main" }
+# Pin this preview to Harbor PR #50. The lockfile records the immutable head
+# commit used by the preview worker.
+harbor = { git = "https://github.com/rishidesai/harbor", rev = "refs/pull/50/head" }
 
 [tool.uv]
-override-dependencies = ["harbor==0.15.0"]
+override-dependencies = ["harbor==0.16.1"]
 
 [tool.hatch.build.targets.sdist]
 exclude = [".git", "uv.lock"]

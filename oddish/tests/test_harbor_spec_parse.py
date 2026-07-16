@@ -8,7 +8,7 @@ from oddish.config import (
     parse_harbor_spec,
 )
 
-FORK = "https://github.com/rishidesai/harbor"
+FORK = HARBOR_DEFAULT_SOURCE
 
 
 def test_r3_bare_ref_uses_locked_fork():
@@ -69,7 +69,9 @@ def test_probe_harbor_ref_matches_pyproject_pin():
     # to move together whenever the pin is re-pointed.
     with open("pyproject.toml", "rb") as fh:
         harbor_pin = tomllib.load(fh)["tool"]["uv"]["sources"]["harbor"]
-    assert Settings().harbor_source_ref == harbor_pin["branch"]
+    assert Settings().harbor_source_ref == harbor_pin.get(
+        "branch", harbor_pin.get("rev")
+    )
 
 
 def test_pyproject_default_source_matches_config():
