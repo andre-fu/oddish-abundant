@@ -13,29 +13,35 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Route, Download, ImageOff, Search, X } from "lucide-react";
+import {
+  Route,
+  Download,
+  ImageOff,
+  Search,
+  X,
+  Star,
+  Undo2,
+} from "lucide-react";
 import {
   StepHeader,
   ToolCallBlock,
   ObservationBlock,
 } from "@/components/trajectory-blocks";
-import { TrajectorySummary } from "@/components/trajectory-summary";
-import { TrajectoryActivity } from "@/components/trajectory-activity";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { TrajectoryOverview } from "@/components/trajectory-overview";
+import { TrajectoryScrubber } from "@/components/trajectory-scrubber";
 import { fetcher } from "@/lib/api";
 import type {
   Trajectory,
   TrajectoryStep,
-  FinalMetrics,
+  TrajectorySummary,
   MessageContent,
   ObservationContent,
   ContentPart,
 } from "@/lib/types";
+import {
+  computeStepSignals,
+  phaseColorVars,
+} from "@/lib/trajectory-metrics";
 
 import { formatMs } from "@/lib/utils";
 
@@ -49,19 +55,6 @@ function formatStepDuration(
   const diff = current - prev;
   if (diff < 0 || Number.isNaN(diff)) return null;
   return formatMs(diff);
-}
-
-function getOscillatingColor(index: number): string {
-  // Pattern: 1-2-3-4-3-2-1-2-3-4... for visual variety
-  const colors = [
-    "hsl(var(--muted))",
-    "hsl(var(--muted-foreground) / 0.3)",
-    "hsl(var(--muted-foreground) / 0.4)",
-    "hsl(var(--muted-foreground) / 0.5)",
-  ];
-  const position = index % 6;
-  const colorIndex = position <= 3 ? position : 6 - position;
-  return colors[colorIndex];
 }
 
 interface ImageError {
@@ -148,6 +141,17 @@ function downloadTrajectoryJson(trajectory: Trajectory, trialId: string) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** Nearest ancestor that actually scrolls (the drawer's tab body). */
+function getScrollParent(el: HTMLElement | null): HTMLElement | null {
+  let node = el?.parentElement ?? null;
+  while (node) {
+    const { overflowY } = window.getComputedStyle(node);
+    if (overflowY === "auto" || overflowY === "scroll") return node;
+    node = node.parentElement;
+  }
+  return null;
 }
 
 function ImageWithFallback({ src, path }: { src: string; path: string }) {
@@ -269,205 +273,6 @@ function ContentRenderer({
 }
 
 // =============================================================================
-// StepDurationBar Component
-// =============================================================================
-
-interface StepDurationInfo {
-  stepId: number;
-  durationMs: number;
-  elapsedMs: number;
-}
-
-function StepDurationBar({
-  steps,
-  onStepClick,
-}: {
-  steps: TrajectoryStep[];
-  onStepClick: (index: number) => void;
-}) {
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-
-  if (steps.length === 0) return null;
-
-  const startTime = steps[0].timestamp
-    ? new Date(steps[0].timestamp).getTime()
-    : 0;
-
-  // Calculate durations: each step's duration is time since previous step
-  const stepDurations: StepDurationInfo[] = steps.map((step, idx) => {
-    const stepTime = step.timestamp ? new Date(step.timestamp).getTime() : 0;
-    const prevStep = idx > 0 ? steps[idx - 1] : null;
-    const prevTime = prevStep?.timestamp
-      ? new Date(prevStep.timestamp).getTime()
-      : stepTime;
-
-    return {
-      stepId: step.step_id,
-      durationMs: Math.max(0, stepTime - prevTime),
-      elapsedMs: stepTime - startTime,
-    };
-  });
-
-  const totalMs = stepDurations.reduce((sum, s) => sum + s.durationMs, 0);
-
-  if (totalMs === 0) {
-    return (
-      <div className="mb-4">
-        <div className="h-6 rounded bg-muted" />
-      </div>
-    );
-  }
-
-  // Calculate widths with minimum width for visibility
-  const minWidthPercent = 2;
-  const rawWidths = stepDurations.map((s) => (s.durationMs / totalMs) * 100);
-  const widths = rawWidths.map((w) => Math.max(w, minWidthPercent));
-
-  // Calculate cumulative widths for tooltip positioning
-  const cumulativeWidths: number[] = [];
-  let cumulative = 0;
-  for (const w of widths) {
-    cumulativeWidths.push(cumulative);
-    cumulative += w;
-  }
-
-  return (
-    <TooltipProvider>
-      <div className="mb-4">
-        <div className="relative">
-          <div className="flex h-6 overflow-hidden rounded">
-            {stepDurations.map((step, idx) => {
-              const widthPercent = widths[idx];
-              const isHovered = hoveredIndex === idx;
-              const isOtherHovered =
-                hoveredIndex !== null && hoveredIndex !== idx;
-
-              return (
-                <Tooltip key={step.stepId} open={isHovered}>
-                  <TooltipTrigger asChild>
-                    <div
-                      className="cursor-pointer transition-all duration-150 hover:brightness-110"
-                      style={{
-                        width: `${widthPercent}%`,
-                        backgroundColor: getOscillatingColor(idx),
-                        opacity: isOtherHovered ? 0.3 : 1,
-                        transform: isHovered ? "scaleY(1.1)" : "scaleY(1)",
-                      }}
-                      onMouseEnter={() => setHoveredIndex(idx)}
-                      onMouseLeave={() => setHoveredIndex(null)}
-                      onClick={() => onStepClick(idx)}
-                    />
-                  </TooltipTrigger>
-                  <TooltipContent side="top">
-                    <div className="flex flex-col gap-1 text-xs">
-                      <div className="font-medium">Step #{step.stepId}</div>
-                      <div className="text-muted-foreground">
-                        Duration: {formatMs(step.durationMs)}
-                      </div>
-                      <div className="text-muted-foreground">
-                        At: {formatMs(step.elapsedMs)}
-                      </div>
-                    </div>
-                  </TooltipContent>
-                </Tooltip>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    </TooltipProvider>
-  );
-}
-
-// =============================================================================
-// Token Usage Bar Component
-// =============================================================================
-
-function TokenUsageBar({ metrics }: { metrics: FinalMetrics | null }) {
-  if (!metrics) return null;
-
-  const cached = metrics.total_cached_tokens ?? 0;
-  const prompt = metrics.total_prompt_tokens ?? 0;
-  const completion = metrics.total_completion_tokens ?? 0;
-
-  // Prompt tokens include cached, so non-cached prompt = prompt - cached
-  const nonCachedPrompt = Math.max(0, prompt - cached);
-  const total = nonCachedPrompt + cached + completion;
-
-  if (total === 0) return null;
-
-  const segments = [
-    { key: "cached", value: cached, color: "bg-emerald-500", label: "Cached" },
-    {
-      key: "prompt",
-      value: nonCachedPrompt,
-      color: "bg-blue-500",
-      label: "Prompt",
-    },
-    {
-      key: "completion",
-      value: completion,
-      color: "bg-purple-500",
-      label: "Output",
-    },
-  ].filter((s) => s.value > 0);
-
-  // Calculate widths with minimum for visibility
-  const minWidthPercent = 8;
-  const widths = segments.map((s) => {
-    const raw = (s.value / total) * 100;
-    return Math.max(raw, minWidthPercent);
-  });
-
-  return (
-    <TooltipProvider>
-      <div className="mb-4">
-        <div className="mb-1.5 flex items-center gap-2">
-          <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
-            Tokens
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {total.toLocaleString()} total
-          </span>
-        </div>
-        <div className="relative">
-          <div className="flex h-3 gap-0.5 overflow-hidden rounded-full">
-            {segments.map((segment, idx) => (
-              <Tooltip key={segment.key}>
-                <TooltipTrigger asChild>
-                  <div
-                    className={`${segment.color} cursor-default`}
-                    style={{
-                      width: `${widths[idx]}%`,
-                    }}
-                  />
-                </TooltipTrigger>
-                <TooltipContent>
-                  {segment.label}: {segment.value.toLocaleString()}
-                </TooltipContent>
-              </Tooltip>
-            ))}
-          </div>
-        </div>
-        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1.5">
-          {segments.map((segment) => (
-            <div
-              key={segment.key}
-              className="flex items-center gap-1 text-[10px]"
-            >
-              <div className={`h-2 w-2 rounded-full ${segment.color}`} />
-              <span className="text-muted-foreground">
-                {segment.label}: {segment.value.toLocaleString()}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
-    </TooltipProvider>
-  );
-}
-
-// =============================================================================
 // Step Metrics Bar Component (compact version for individual steps)
 // =============================================================================
 
@@ -539,10 +344,12 @@ function StepTrigger({
   step,
   prevTimestamp,
   startTimestamp,
+  isHighlight,
 }: {
   step: TrajectoryStep;
   prevTimestamp: string | null;
   startTimestamp: string | null;
+  isHighlight: boolean;
 }) {
   const stepDuration = formatStepDuration(prevTimestamp, step.timestamp);
   const sinceStart = formatStepDuration(startTimestamp, step.timestamp);
@@ -555,8 +362,14 @@ function StepTrigger({
       model={step.model_name}
       preview={firstLine}
       badges={
-        stepDuration || sinceStart ? (
+        isHighlight || stepDuration || sinceStart ? (
           <>
+            {isHighlight && (
+              <Star
+                aria-label="Key step"
+                className="h-3 w-3 fill-amber-400 text-amber-500"
+              />
+            )}
             {stepDuration && (
               <Badge
                 variant="secondary"
@@ -719,38 +532,108 @@ export function TrajectoryViewer({
     },
   );
 
+  // The LLM summary drives the overview card, phase colors on the scrubber
+  // and step list, and the ★ markers. It's optional — public share views
+  // have no summary endpoint (404) and the whole page degrades gracefully.
+  const {
+    data: summaryData,
+    error: summaryError,
+    isLoading: summaryLoading,
+    mutate: retrySummary,
+  } = useSWR<TrajectorySummary | null>(
+    shouldFetch && trajectory
+      ? `${apiBaseUrl}/trials/${trialId}/trajectory/summary`
+      : null,
+    fetcher,
+    { revalidateOnFocus: false },
+  );
+
   const [expandedSteps, setExpandedSteps] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [deepLinkError, setDeepLinkError] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [flashIndex, setFlashIndex] = useState<number | null>(null);
+  // Scroll offset to restore via the "Back" pill after a jump (back-linking).
+  const [returnScroll, setReturnScroll] = useState<number | null>(null);
   const stepRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const overviewRef = useRef<HTMLDivElement | null>(null);
+  const scrubberRef = useRef<HTMLDivElement | null>(null);
   const stepReset = useRef<string | null>(null);
   const appliedHash = useRef<string | null>(null);
+  const flashTimer = useRef<number | null>(null);
 
-  // Reset expanded steps and search when switching to a different trial
+  // Reset per-trial UI state when switching to a different trial
   useEffect(() => {
     if (trialId !== stepReset.current) {
       stepReset.current = trialId;
       setExpandedSteps([]);
       setQuery("");
+      setActiveIndex(null);
+      setFlashIndex(null);
+      setReturnScroll(null);
       // Otherwise an unchanged hash across trials (e.g. both #step-1) would
       // look "already applied" and the deep link would silently no-op.
       appliedHash.current = null;
     }
   }, [trialId]);
 
+  const steps = useMemo(() => trajectory?.steps ?? [], [trajectory]);
+
+  const stepIdToIndex = useCallback(
+    (stepId: number) =>
+      // step_id is typed number but arrives as a string from some producers;
+      // strict === would return -1 and the scroll would silently no-op.
+      steps.findIndex((s) => Number(s.step_id) === Number(stepId)),
+    [steps],
+  );
+
+  // Phase + highlight lookups from the summary (empty maps without one).
+  const phases = useMemo(() => summaryData?.phases ?? [], [summaryData]);
+  const colorFor = useMemo(
+    () => phaseColorVars(phases.map((p) => p.label)),
+    [phases],
+  );
+  const phaseByStep = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const p of phases)
+      for (const id of p.step_ids) map.set(Number(id), p.label);
+    return map;
+  }, [phases]);
+  const highlightById = useMemo(() => {
+    const map = new Map<number, { title: string; why: string }>();
+    for (const h of summaryData?.highlights ?? [])
+      map.set(Number(h.step_id), { title: h.title, why: h.why });
+    return map;
+  }, [summaryData]);
+  const highlightIds = useMemo(
+    () => new Set(highlightById.keys()),
+    [highlightById],
+  );
+
+  const signals = useMemo(
+    () => computeStepSignals(steps, highlightIds),
+    [steps, highlightIds],
+  );
+
   // Filter steps by keyword, keeping each step's original index so timing,
-  // refs, and duration-bar clicks stay consistent with the full trajectory.
+  // refs, and scrubber clicks stay consistent with the full trajectory.
   const lowerQuery = query.trim().toLowerCase();
   const visibleSteps = useMemo(() => {
-    const all = (trajectory?.steps ?? []).map((step, idx) => ({ step, idx }));
+    const all = steps.map((step, idx) => ({ step, idx }));
     if (!lowerQuery) return all;
     return all.filter(({ step }) => stepMatchesQuery(step, lowerQuery));
-  }, [trajectory, lowerQuery]);
+  }, [steps, lowerQuery]);
+
+  const flashStep = useCallback((index: number) => {
+    setFlashIndex(index);
+    if (flashTimer.current) window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlashIndex(null), 1600);
+  }, []);
 
   const handleStepClick = useCallback(
     (index: number) => {
       const stepKey = `step-${index}`;
-      // The duration bar spans every step, so a click may target a step the
+      // The scrubber spans every step, so a click may target a step the
       // active filter is hiding — clear the filter so it can be shown.
       if (lowerQuery && !visibleSteps.some(({ idx }) => idx === index)) {
         setQuery("");
@@ -758,6 +641,10 @@ export function TrajectoryViewer({
       setExpandedSteps((prev) =>
         prev.includes(stepKey) ? prev : [...prev, stepKey],
       );
+      // Remember where the reader was so the "Back" pill can return there.
+      const scroller = getScrollParent(scrubberRef.current);
+      if (scroller) setReturnScroll(scroller.scrollTop);
+      flashStep(index);
       // Scroll to step after a brief delay for accordion animation
       setTimeout(() => {
         stepRefs.current[index]?.scrollIntoView({
@@ -766,14 +653,62 @@ export function TrajectoryViewer({
         });
       }, 50);
     },
-    [lowerQuery, visibleSteps],
+    [lowerQuery, visibleSteps, flashStep],
   );
+
+  const scrollToOverview = useCallback(() => {
+    overviewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const handleBack = useCallback(() => {
+    if (returnScroll == null) return;
+    const scroller = getScrollParent(scrubberRef.current);
+    scroller?.scrollTo({ top: returnScroll, behavior: "smooth" });
+    setReturnScroll(null);
+  }, [returnScroll]);
+
+  // Scroll spy: track which step sits under the sticky scrubber so its
+  // playhead follows the reader (and clicking the track scrubs the list).
+  useEffect(() => {
+    if (!steps.length) return;
+    const scroller = getScrollParent(scrubberRef.current);
+    const target: HTMLElement | Window = scroller ?? window;
+    let raf = 0;
+
+    const update = () => {
+      raf = 0;
+      const barBottom =
+        scrubberRef.current?.getBoundingClientRect().bottom ?? 0;
+      let current: number | null = null;
+      for (let i = 0; i < stepRefs.current.length; i++) {
+        const el = stepRefs.current[i];
+        if (!el || !el.isConnected) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.top <= barBottom + 16) {
+          current = i;
+        } else {
+          break;
+        }
+      }
+      setActiveIndex(current);
+    };
+
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+
+    update();
+    target.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      target.removeEventListener("scroll", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [steps.length, visibleSteps]);
 
   // Resolve a #step-<step_id> hash once the trajectory has loaded. The hash
   // carries a step_id, not an array index; handleStepClick takes an index.
   useEffect(() => {
-    const steps = trajectory?.steps;
-    if (!steps?.length) return;
+    if (!steps.length) return;
 
     const apply = () => {
       const hash = window.location.hash;
@@ -781,7 +716,7 @@ export function TrajectoryViewer({
       const m = /^#step-(\d+)$/.exec(hash);
       if (!m) return;
       appliedHash.current = hash;
-      const idx = steps.findIndex((s) => Number(s.step_id) === Number(m[1]));
+      const idx = stepIdToIndex(Number(m[1]));
       if (idx >= 0) {
         setDeepLinkError(null);
         handleStepClick(idx);
@@ -793,7 +728,7 @@ export function TrajectoryViewer({
     apply();
     window.addEventListener("hashchange", apply);
     return () => window.removeEventListener("hashchange", apply);
-  }, [trajectory, handleStepClick]);
+  }, [steps, stepIdToIndex, handleStepClick]);
 
   if (isLoading) {
     return (
@@ -833,33 +768,52 @@ export function TrajectoryViewer({
     );
   }
 
+  const totalTokens =
+    (trajectory.final_metrics?.total_prompt_tokens ?? 0) +
+    (trajectory.final_metrics?.total_completion_tokens ?? 0);
+
   return (
-    <div className="p-4">
-      <TrajectorySummary
-        trialId={trialId}
-        apiBaseUrl={apiBaseUrl}
-        stepIdToIndex={(stepId) =>
-          // step_id is typed number but arrives as a string from some producers;
-          // strict === would return -1 and the scroll would silently no-op.
-          trajectory.steps.findIndex(
-            (s) => Number(s.step_id) === Number(stepId),
-          )
-        }
-        onStepSelect={handleStepClick}
-      />
-      <TrajectoryActivity
-        trialId={trialId}
-        steps={trajectory.steps}
-        apiBaseUrl={apiBaseUrl}
-        stepIdToIndex={(stepId) =>
-          // step_id is typed number but arrives as a string from some producers;
-          // strict === would return -1 and the scroll would silently no-op.
-          trajectory.steps.findIndex(
-            (s) => Number(s.step_id) === Number(stepId),
-          )
-        }
-        onStepSelect={handleStepClick}
-      />
+    <div className="p-4 pt-0">
+      {/* Sticky scrubber — always in reach while reading the step list. */}
+      <div
+        ref={scrubberRef}
+        className="bg-background/95 supports-[backdrop-filter]:bg-background/80 sticky top-0 z-10 -mx-4 border-b px-4 pt-3 pb-1 backdrop-blur"
+      >
+        <TrajectoryScrubber
+          steps={steps}
+          signals={signals}
+          phaseByStep={phaseByStep}
+          colorFor={colorFor}
+          highlightIds={highlightIds}
+          activeIndex={activeIndex}
+          onStepSelect={handleStepClick}
+        />
+        {returnScroll != null && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={handleBack}
+            className="absolute top-1.5 right-4 z-20 h-6 gap-1 px-2 text-[11px] shadow-sm"
+          >
+            <Undo2 className="h-3 w-3" />
+            Back
+          </Button>
+        )}
+      </div>
+
+      <div ref={overviewRef} className="scroll-mt-20 pt-3">
+        <TrajectoryOverview
+          summary={summaryData}
+          isLoading={summaryLoading}
+          error={summaryError}
+          onRetry={() => retrySummary()}
+          colorFor={colorFor}
+          stepIdToIndex={stepIdToIndex}
+          onStepSelect={handleStepClick}
+        />
+      </div>
+
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center justify-between text-sm font-medium">
@@ -870,8 +824,11 @@ export function TrajectoryViewer({
             <span className="flex items-center gap-2">
               <span className="text-xs font-normal text-muted-foreground">
                 {lowerQuery
-                  ? `${visibleSteps.length} of ${trajectory.steps.length} steps`
-                  : `${trajectory.steps.length} steps`}
+                  ? `${visibleSteps.length} of ${steps.length} steps`
+                  : `${steps.length} steps`}
+                {totalTokens > 0 && (
+                  <> · {totalTokens.toLocaleString()} tok</>
+                )}
                 {trajectory.final_metrics?.total_cost_usd && (
                   <> · ${trajectory.final_metrics.total_cost_usd.toFixed(4)}</>
                 )}
@@ -919,15 +876,6 @@ export function TrajectoryViewer({
             )}
           </div>
 
-          {/* Token Usage Bar */}
-          <TokenUsageBar metrics={trajectory.final_metrics} />
-
-          {/* Duration Bar */}
-          <StepDurationBar
-            steps={trajectory.steps}
-            onStepClick={handleStepClick}
-          />
-
           {/* Steps Accordion */}
           {visibleSteps.length === 0 ? (
             <div className="py-8 text-center text-sm text-muted-foreground">
@@ -942,34 +890,78 @@ export function TrajectoryViewer({
               value={expandedSteps}
               onValueChange={setExpandedSteps}
             >
-              {visibleSteps.map(({ step, idx }) => (
-                <AccordionItem
-                  key={step.step_id}
-                  value={`step-${idx}`}
-                  ref={(el: HTMLDivElement | null) => {
-                    stepRefs.current[idx] = el;
-                  }}
-                >
-                  <AccordionTrigger className="py-3 hover:no-underline">
-                    <StepTrigger
-                      step={step}
-                      prevTimestamp={
-                        idx > 0
-                          ? (trajectory.steps[idx - 1]?.timestamp ?? null)
-                          : null
-                      }
-                      startTimestamp={trajectory.steps[0]?.timestamp ?? null}
-                    />
-                  </AccordionTrigger>
-                  <AccordionContent>
-                    <StepContent
-                      step={step}
-                      trialId={trialId}
-                      apiBaseUrl={apiBaseUrl}
-                    />
-                  </AccordionContent>
-                </AccordionItem>
-              ))}
+              {visibleSteps.map(({ step, idx }) => {
+                const phaseLabel = phaseByStep.get(Number(step.step_id));
+                const phaseColor = phaseLabel
+                  ? colorFor.get(phaseLabel)
+                  : undefined;
+                const highlight = highlightById.get(Number(step.step_id));
+                return (
+                  <AccordionItem
+                    key={step.step_id}
+                    value={`step-${idx}`}
+                    ref={(el: HTMLDivElement | null) => {
+                      stepRefs.current[idx] = el;
+                    }}
+                    style={{ borderLeftColor: phaseColor ?? "transparent" }}
+                    className={
+                      "scroll-mt-20 border-l-2 pl-2 transition-shadow " +
+                      (flashIndex === idx
+                        ? "rounded-md ring-2 ring-primary/50"
+                        : "")
+                    }
+                  >
+                    <AccordionTrigger className="py-3 hover:no-underline">
+                      <StepTrigger
+                        step={step}
+                        prevTimestamp={
+                          idx > 0 ? (steps[idx - 1]?.timestamp ?? null) : null
+                        }
+                        startTimestamp={steps[0]?.timestamp ?? null}
+                        isHighlight={!!highlight}
+                      />
+                    </AccordionTrigger>
+                    <AccordionContent>
+                      {/* Back-links: this step's phase (→ overview) and, for
+                          key steps, the reason the summary flagged it. */}
+                      {(phaseLabel || highlight) && (
+                        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+                          {phaseLabel && (
+                            <button
+                              type="button"
+                              onClick={scrollToOverview}
+                              title="Show in overview"
+                              className="border-border hover:bg-muted flex items-center gap-1.5 rounded-full border px-2 py-0.5"
+                            >
+                              <span
+                                className="h-2 w-2 rounded-sm"
+                                style={{ background: phaseColor }}
+                              />
+                              {phaseLabel}
+                            </button>
+                          )}
+                          {highlight && (
+                            <span className="text-muted-foreground flex min-w-0 items-center gap-1.5">
+                              <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" />
+                              <span className="truncate">
+                                <span className="text-foreground font-medium">
+                                  {highlight.title}
+                                </span>
+                                {highlight.why && <> — {highlight.why}</>}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <StepContent
+                        step={step}
+                        trialId={trialId}
+                        apiBaseUrl={apiBaseUrl}
+                      />
+                    </AccordionContent>
+                  </AccordionItem>
+                );
+              })}
             </Accordion>
           )}
         </CardContent>
