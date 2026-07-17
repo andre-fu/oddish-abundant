@@ -21,6 +21,12 @@ interface TrajectoryScrubberProps {
   highlightIds: ReadonlySet<number>;
   /** Index of the step currently at the top of the viewport (the playhead). */
   activeIndex: number | null;
+  /**
+   * Step indices matching the active keyword filter; non-matching segments
+   * and markers are dimmed so the track agrees with the filtered list.
+   * Null when no filter is active.
+   */
+  matchedIndices?: ReadonlySet<number> | null;
   onStepSelect: (index: number) => void;
 }
 
@@ -83,6 +89,7 @@ export function TrajectoryScrubber({
   colorFor,
   highlightIds,
   activeIndex,
+  matchedIndices = null,
   onStepSelect,
 }: TrajectoryScrubberProps) {
   const [hovered, setHovered] = useState<number | null>(null);
@@ -115,6 +122,8 @@ export function TrajectoryScrubber({
   const tooltipLeft =
     hovered != null ? Math.min(86, Math.max(14, centers[hovered])) : 0;
 
+  const dimmed = (i: number) => matchedIndices != null && !matchedIndices.has(i);
+
   const markerFor = (i: number) => {
     const step = steps[i];
     const isHighlight = highlightIds.has(Number(step.step_id));
@@ -123,7 +132,7 @@ export function TrajectoryScrubber({
       <span
         key={step.step_id}
         className="pointer-events-none absolute -translate-x-1/2"
-        style={{ left: `${centers[i]}%` }}
+        style={{ left: `${centers[i]}%`, opacity: dimmed(i) ? 0.25 : 1 }}
       >
         {isHighlight ? (
           <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-500" />
@@ -217,7 +226,7 @@ export function TrajectoryScrubber({
               style={{
                 width: `${widths[i]}%`,
                 background: color,
-                opacity: hasPhases ? 1 : 0.35,
+                opacity: dimmed(i) ? 0.15 : hasPhases ? 1 : 0.35,
               }}
               className={
                 "min-w-[3px] border-r border-background transition-[filter] last:border-r-0 hover:brightness-125 focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring " +

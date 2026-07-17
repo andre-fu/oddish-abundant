@@ -21,6 +21,8 @@ import {
   X,
   Star,
   Undo2,
+  Link2,
+  Check,
 } from "lucide-react";
 import {
   StepHeader,
@@ -123,8 +125,13 @@ function getStepSearchText(step: TrajectoryStep): string {
   return parts.join("\n").toLowerCase();
 }
 
-function stepMatchesQuery(step: TrajectoryStep, lowerQuery: string): boolean {
+function stepMatchesQuery(
+  step: TrajectoryStep,
+  lowerQuery: string,
+  extraText?: string,
+): boolean {
   if (!lowerQuery) return true;
+  if (extraText && extraText.includes(lowerQuery)) return true;
   return getStepSearchText(step).includes(lowerQuery);
 }
 
@@ -555,6 +562,11 @@ export function TrajectoryViewer({
   const [flashIndex, setFlashIndex] = useState<number | null>(null);
   // Scroll offset to restore via the "Back" pill after a jump (back-linking).
   const [returnScroll, setReturnScroll] = useState<number | null>(null);
+  // Phase chip briefly ringed in the overview after a step's chip is clicked.
+  const [overviewFlashPhase, setOverviewFlashPhase] = useState<string | null>(
+    null,
+  );
+  const [copiedStepId, setCopiedStepId] = useState<number | null>(null);
   const stepRefs = useRef<(HTMLDivElement | null)[]>([]);
   const overviewRef = useRef<HTMLDivElement | null>(null);
   const scrubberRef = useRef<HTMLDivElement | null>(null);
@@ -571,6 +583,8 @@ export function TrajectoryViewer({
       setActiveIndex(null);
       setFlashIndex(null);
       setReturnScroll(null);
+      setOverviewFlashPhase(null);
+      setCopiedStepId(null);
       // Otherwise an unchanged hash across trials (e.g. both #step-1) would
       // look "already applied" and the deep link would silently no-op.
       appliedHash.current = null;
@@ -610,6 +624,20 @@ export function TrajectoryViewer({
     [highlightById],
   );
 
+  // Summary-derived text per step (phase label + gist, highlight title +
+  // why), folded into the search corpus so e.g. typing a phase name pulls
+  // up that phase's steps even when the raw step text never uses the word.
+  const searchExtraByStep = useMemo(() => {
+    const map = new Map<number, string>();
+    const add = (id: number, text: string) => {
+      map.set(id, `${map.get(id) ?? ""}\n${text}`.toLowerCase());
+    };
+    for (const p of phases)
+      for (const id of p.step_ids) add(Number(id), `${p.label}\n${p.gist}`);
+    for (const [id, h] of highlightById) add(id, `${h.title}\n${h.why}`);
+    return map;
+  }, [phases, highlightById]);
+
   const signals = useMemo(
     () => computeStepSignals(steps, highlightIds),
     [steps, highlightIds],
@@ -621,8 +649,21 @@ export function TrajectoryViewer({
   const visibleSteps = useMemo(() => {
     const all = steps.map((step, idx) => ({ step, idx }));
     if (!lowerQuery) return all;
-    return all.filter(({ step }) => stepMatchesQuery(step, lowerQuery));
-  }, [steps, lowerQuery]);
+    return all.filter(({ step }) =>
+      stepMatchesQuery(
+        step,
+        lowerQuery,
+        searchExtraByStep.get(Number(step.step_id)),
+      ),
+    );
+  }, [steps, lowerQuery, searchExtraByStep]);
+
+  // While a filter is active the scrubber dims non-matching segments so the
+  // track and the filtered list tell the same story. Null = no filter.
+  const matchedIndices = useMemo(
+    () => (lowerQuery ? new Set(visibleSteps.map(({ idx }) => idx)) : null),
+    [lowerQuery, visibleSteps],
+  );
 
   const flashStep = useCallback((index: number) => {
     setFlashIndex(index);
@@ -656,8 +697,28 @@ export function TrajectoryViewer({
     [lowerQuery, visibleSteps, flashStep],
   );
 
-  const scrollToOverview = useCallback(() => {
+  const overviewFlashTimer = useRef<number | null>(null);
+  const scrollToOverview = useCallback((phaseLabel?: string) => {
     overviewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (phaseLabel) {
+      setOverviewFlashPhase(phaseLabel);
+      if (overviewFlashTimer.current)
+        window.clearTimeout(overviewFlashTimer.current);
+      overviewFlashTimer.current = window.setTimeout(
+        () => setOverviewFlashPhase(null),
+        1600,
+      );
+    }
+  }, []);
+
+  const copyTimer = useRef<number | null>(null);
+  const copyStepLink = useCallback((stepId: number) => {
+    const url = `${window.location.origin}${window.location.pathname}${window.location.search}#step-${stepId}`;
+    void navigator.clipboard?.writeText(url).then(() => {
+      setCopiedStepId(stepId);
+      if (copyTimer.current) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopiedStepId(null), 1600);
+    });
   }, []);
 
   const handleBack = useCallback(() => {
@@ -786,6 +847,7 @@ export function TrajectoryViewer({
           colorFor={colorFor}
           highlightIds={highlightIds}
           activeIndex={activeIndex}
+          matchedIndices={matchedIndices}
           onStepSelect={handleStepClick}
         />
         {returnScroll != null && (
@@ -809,6 +871,7 @@ export function TrajectoryViewer({
           error={summaryError}
           onRetry={() => retrySummary()}
           colorFor={colorFor}
+          flashPhase={overviewFlashPhase}
           stepIdToIndex={stepIdToIndex}
           onStepSelect={handleStepClick}
         />
@@ -922,37 +985,54 @@ export function TrajectoryViewer({
                       />
                     </AccordionTrigger>
                     <AccordionContent>
-                      {/* Back-links: this step's phase (→ overview) and, for
-                          key steps, the reason the summary flagged it. */}
-                      {(phaseLabel || highlight) && (
-                        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-                          {phaseLabel && (
-                            <button
-                              type="button"
-                              onClick={scrollToOverview}
-                              title="Show in overview"
-                              className="border-border hover:bg-muted flex items-center gap-1.5 rounded-full border px-2 py-0.5"
-                            >
-                              <span
-                                className="h-2 w-2 rounded-sm"
-                                style={{ background: phaseColor }}
-                              />
-                              {phaseLabel}
-                            </button>
+                      {/* Back-links: this step's phase (→ overview), the
+                          reason the summary flagged it, and a shareable
+                          #step-N link. */}
+                      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+                        {phaseLabel && (
+                          <button
+                            type="button"
+                            onClick={() => scrollToOverview(phaseLabel)}
+                            title="Show in overview"
+                            className="border-border hover:bg-muted flex items-center gap-1.5 rounded-full border px-2 py-0.5"
+                          >
+                            <span
+                              className="h-2 w-2 rounded-sm"
+                              style={{ background: phaseColor }}
+                            />
+                            {phaseLabel}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => copyStepLink(Number(step.step_id))}
+                          title="Copy link to this step"
+                          className="border-border text-muted-foreground hover:bg-muted hover:text-foreground flex items-center gap-1.5 rounded-full border px-2 py-0.5"
+                        >
+                          {copiedStepId === Number(step.step_id) ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-500" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Link2 className="h-3 w-3" />
+                              Copy link
+                            </>
                           )}
-                          {highlight && (
-                            <span className="text-muted-foreground flex min-w-0 items-center gap-1.5">
-                              <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" />
-                              <span className="truncate">
-                                <span className="text-foreground font-medium">
-                                  {highlight.title}
-                                </span>
-                                {highlight.why && <> — {highlight.why}</>}
+                        </button>
+                        {highlight && (
+                          <span className="text-muted-foreground flex min-w-0 items-center gap-1.5">
+                            <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" />
+                            <span className="truncate">
+                              <span className="text-foreground font-medium">
+                                {highlight.title}
                               </span>
+                              {highlight.why && <> — {highlight.why}</>}
                             </span>
-                          )}
-                        </div>
-                      )}
+                          </span>
+                        )}
+                      </div>
                       <StepContent
                         step={step}
                         trialId={trialId}

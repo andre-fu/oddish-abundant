@@ -12,6 +12,8 @@ interface TrajectoryOverviewProps {
   error: (Error & { status?: number }) | undefined;
   onRetry: () => void;
   colorFor: ReadonlyMap<string, string>;
+  /** Phase label to briefly ring — set when a step's phase chip is clicked. */
+  flashPhase?: string | null;
   stepIdToIndex: (stepId: number) => number;
   onStepSelect: (index: number) => void;
 }
@@ -27,6 +29,7 @@ export function TrajectoryOverview({
   error,
   onRetry,
   colorFor,
+  flashPhase = null,
   stepIdToIndex,
   onStepSelect,
 }: TrajectoryOverviewProps) {
@@ -104,7 +107,12 @@ export function TrajectoryOverview({
                   disabled={ids.length === 0}
                   title={phase.gist || undefined}
                   onClick={() => jumpTo(ids[0])}
-                  className="border-border hover:bg-muted flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs disabled:opacity-50"
+                  className={
+                    "border-border hover:bg-muted flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs transition-shadow disabled:opacity-50" +
+                    (flashPhase === phase.label
+                      ? " ring-primary/50 ring-2"
+                      : "")
+                  }
                 >
                   <span
                     className="h-2 w-2 shrink-0 rounded-sm"
